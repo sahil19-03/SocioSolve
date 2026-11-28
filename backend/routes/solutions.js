@@ -1,14 +1,25 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
 const { Op } = require('sequelize');
 const { Solution, Team, Challenge, User, Vote } = require('../models');
 const { protect, authorize, optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
+// ─── Multer setup for solution attachments ────────────────────────
+// Use /tmp in production (Vercel serverless), local uploads dir otherwise
+const uploadsDir = process.env.NODE_ENV === 'production'
+  ? '/tmp/uploads'
+  : path.join(process.cwd(), 'backend/uploads');
+
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, 'backend/uploads/'),
+  destination: (req, file, cb) => cb(null, uploadsDir),
   filename: (req, file, cb) => cb(null, `solution_${Date.now()}${path.extname(file.originalname)}`)
 });
 const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 } });

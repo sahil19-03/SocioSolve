@@ -2,24 +2,36 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 const { connectDB, sequelize } = require('./config/database');
 
 const app = express();
 
+// ─── Upload directory (writable /tmp on Vercel, local otherwise) ──
+const uploadsDir = process.env.NODE_ENV === 'production'
+  ? '/tmp/uploads'
+  : path.join(__dirname, 'uploads');
+
+// Ensure uploads dir exists (critical for /tmp on cold starts)
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+// Export for use by multer in routes
+module.exports.uploadsDir = uploadsDir;
+
 // ─── Middleware ───────────────────────────────────────────────────
 app.use(cors({
-  origin: process.env.NODE_ENV === 'production' ? process.env.FRONTEND_URL : '*',
+  origin: process.env.NODE_ENV === 'production'
+    ? (process.env.FRONTEND_URL || true)   // 'true' mirrors the request Origin
+    : '*',
   credentials: true
 }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Serve uploaded files
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
-// Serve production client build if it exists
-const clientDistPath = path.join(__dirname, '../client/dist');
-app.use(express.static(clientDistPath));
+// Serve uploaded files from the right directory
+app.use('/uploads', express.static(uploadsDir));
 
 // ─── API Routes ───────────────────────────────────────────────────
 app.use('/api/auth', require('./routes/auth'));
@@ -43,56 +55,73 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// ─── Serve client SPA for non-API routes in production ────────────
-app.use((req, res, next) => {
-  if (req.method === 'GET' && !req.path.startsWith('/api')) {
-    const indexPath = path.join(clientDistPath, 'index.html');
-    return res.sendFile(indexPath, (err) => {
-      if (err) {
-        res.status(200).send(`
-          <h2>SocioSolve Backend API is Running</h2>
-          <p>The React client dev server is available at: <a href="http://localhost:3000">http://localhost:3000</a></p>
-          <p>API endpoints are available under <code>/api</code></p>
-        `);
-      }
-    });
-  }
-  next();
-});
-
 // ─── Error Handler ────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
   res.status(500).json({ success: false, message: 'Internal server error', error: err.message });
 });
 
-// ─── Start Server ─────────────────────────────────────────────────
-const PORT = process.env.PORT || 5000;
+// ─── Lazy DB initialisation (called once per serverless cold start) ─
+let _dbInitPromise = null;
 
-const start = async () => {
-  await connectDB();
-
-  // Sync all models (create tables if not exist)
-  try {
-    await sequelize.sync({ alter: true });
-    console.log('✅ Database tables synced');
-  } catch (syncErr) {
-    console.warn('⚠️ Table alter sync warning:', syncErr.message);
-    await sequelize.sync();
-    console.log('✅ Database tables synced (safe mode)');
-  }
-
-  app.listen(PORT, () => {
-    console.log(`\n🚀 SocioSolve server running on http://localhost:${PORT}`);
-    console.log(`📊 Environment: ${process.env.NODE_ENV}`);
-    console.log(`🌐 Frontend: http://localhost:${PORT}`);
-    console.log(`🔌 API Base: http://localhost:${PORT}/api\n`);
-  });
+const initDB = () => {
+  if (_dbInitPromise) return _dbInitPromise;
+  _dbInitPromise = (async () => {
+    await connectDB();
+    // In production avoid destructive alter; just ensure tables exist
+    if (process.env.NODE_ENV !== 'production') {
+      try {
+        await sequelize.sync({ alter: true });
+        console.log('✅ Database tables synced');
+      } catch (syncErr) {
+        console.warn('⚠️ Table alter sync warning:', syncErr.message);
+        await sequelize.sync();
+        console.log('✅ Database tables synced (safe mode)');
+      }
+    } else {
+      await sequelize.sync();   // create-only, never alters in production
+      console.log('✅ Database tables synced (production)');
+    }
+  })();
+  return _dbInitPromise;
 };
 
-start().catch(err => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+module.exports = { app, initDB };
 
-module.exports = app;
+// ─── Local development: start the HTTP server directly ────────────
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+
+  // Serve the built React frontend locally
+  const clientDistPath = path.join(__dirname, '../client/dist');
+  app.use(express.static(clientDistPath));
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+      const indexPath = path.join(clientDistPath, 'index.html');
+      return res.sendFile(indexPath, (err) => {
+        if (err) {
+          res.status(200).send(`
+            <h2>SocioSolve Backend API is Running</h2>
+            <p>React dev server: <a href="http://localhost:3000">http://localhost:3000</a></p>
+            <p>API: <code>/api</code></p>
+          `);
+        }
+      });
+    }
+    next();
+  });
+
+  initDB()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`\n🚀 SocioSolve server running on http://localhost:${PORT}`);
+        console.log(`📊 Environment: ${process.env.NODE_ENV}`);
+        console.log(`🌐 Frontend: http://localhost:${PORT}`);
+        console.log(`🔌 API Base: http://localhost:${PORT}/api\n`);
+      });
+    })
+    .catch(err => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
+}

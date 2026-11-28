@@ -35,7 +35,7 @@ export const api = {
       json = await response.json();
     } catch (parseErr) {
       if (!response.ok) {
-        throw new Error(`Server error (${response.status}). Please ensure the backend server is running on port 5000.`);
+        throw new Error(`Server error (${response.status}). Please try again or check server logs.`);
       }
       throw new Error('Received unexpected empty or non-JSON response from server.');
     }

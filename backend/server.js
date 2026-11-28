@@ -67,20 +67,21 @@ let _dbInitPromise = null;
 const initDB = () => {
   if (_dbInitPromise) return _dbInitPromise;
   _dbInitPromise = (async () => {
-    await connectDB();
-    // In production avoid destructive alter; just ensure tables exist
-    if (process.env.NODE_ENV !== 'production') {
-      try {
-        await sequelize.sync({ alter: true });
-        console.log('✅ Database tables synced');
-      } catch (syncErr) {
-        console.warn('⚠️ Table alter sync warning:', syncErr.message);
-        await sequelize.sync();
-        console.log('✅ Database tables synced (safe mode)');
+    try {
+      await connectDB();
+      if (process.env.NODE_ENV !== 'production') {
+        try {
+          await sequelize.sync({ alter: true });
+          console.log('✅ Database tables synced');
+        } catch (syncErr) {
+          console.warn('⚠️ Table alter sync warning:', syncErr.message);
+          await sequelize.sync();
+          console.log('✅ Database tables synced (safe mode)');
+        }
       }
-    } else {
-      await sequelize.sync();   // create-only, never alters in production
-      console.log('✅ Database tables synced (production)');
+    } catch (err) {
+      _dbInitPromise = null;
+      throw err;
     }
   })();
   return _dbInitPromise;

@@ -1,32 +1,36 @@
 const { Sequelize } = require('sequelize');
+const pg = require('pg');
 require('dotenv').config();
 
 const isProduction = process.env.NODE_ENV === 'production';
+const dbUrl = process.env.DATABASE_URL;
+const isSupabase = dbUrl && dbUrl.includes('supabase');
 
-const isSupabase = process.env.DATABASE_URL && process.env.DATABASE_URL.includes('supabase');
+if (!dbUrl) {
+  console.error('❌ DATABASE_URL environment variable is not set!');
+}
 
-const sequelize = new Sequelize(process.env.DATABASE_URL, {
+const sequelize = new Sequelize(dbUrl || 'postgres://localhost:5432/postgres', {
   dialect: 'postgres',
+  dialectModule: pg,
   dialectOptions: (isProduction || isSupabase)
     ? { ssl: { require: true, rejectUnauthorized: false } }  // Supabase requires SSL
     : {},
   logging: false,
   pool: {
-    max: 5,
+    max: isProduction ? 2 : 5,
     min: 0,
-    acquire: 30000,
+    acquire: 15000,
     idle: 10000
   }
 });
 
 const connectDB = async () => {
-  try {
-    await sequelize.authenticate();
-    console.log(`✅ PostgreSQL connected (${isProduction ? 'Supabase' : 'Local'})`);
-  } catch (error) {
-    console.error('❌ Database connection failed:', error.message);
-    process.exit(1);
+  if (!dbUrl) {
+    throw new Error('DATABASE_URL environment variable is missing.');
   }
+  await sequelize.authenticate();
+  console.log(`✅ PostgreSQL connected (${isProduction ? 'Production' : 'Local'})`);
 };
 
 module.exports = { sequelize, connectDB };
